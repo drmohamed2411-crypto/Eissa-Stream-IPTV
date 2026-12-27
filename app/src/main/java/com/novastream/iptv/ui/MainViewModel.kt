@@ -336,12 +336,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun playVod(vod: XtreamVodStream) {
+    fun playVod(vod: XtreamVodStream, startFromBeginning: Boolean = false) {
         val acc = activeAccount.value ?: return
         val url = XtreamClient.buildVodUrl(acc.serverUrl, acc.username, acc.password, vod.streamId, vod.containerExtension)
         viewModelScope.launch {
-            val saved = repo.getWatchHistoryItem(acc.id, vod.streamId.toString(), ContentType.VOD)
-            val resumeMs = if (saved != null && saved.positionMs > 5000L && saved.progressFraction() < 0.95f) {
+            val saved = if (startFromBeginning) null else repo.getWatchHistoryItem(acc.id, vod.streamId.toString(), ContentType.VOD)
+            val resumeMs = if (saved != null && saved.positionMs > 2000L && saved.progressFraction() < 0.95f) {
                 saved.positionMs
             } else 0L
             _activePlayback.value = ActivePlayback(
@@ -363,13 +363,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         episodeNum: Int,
         episodeTitle: String,
         extension: String?,
-        poster: String?
+        poster: String?,
+        startFromBeginning: Boolean = false
     ) {
         val acc = activeAccount.value ?: return
         val url = XtreamClient.buildSeriesEpisodeUrl(acc.serverUrl, acc.username, acc.password, episodeId, extension)
         viewModelScope.launch {
-            val saved = repo.getWatchHistoryItem(acc.id, episodeId, ContentType.SERIES)
-            val resumeMs = if (saved != null && saved.positionMs > 5000L && saved.progressFraction() < 0.95f) {
+            val saved = if (startFromBeginning) null else repo.getWatchHistoryItem(acc.id, episodeId, ContentType.SERIES)
+            val resumeMs = if (saved != null && saved.positionMs > 2000L && saved.progressFraction() < 0.95f) {
                 saved.positionMs
             } else 0L
             _activePlayback.value = ActivePlayback(

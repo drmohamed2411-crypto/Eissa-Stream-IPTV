@@ -68,11 +68,13 @@ fun SeriesScreen(
 ) {
     val selectedSeries by viewModel.selectedSeries.collectAsState()
     val selectedSeriesInfo by viewModel.selectedSeriesInfo.collectAsState()
+    val watchHistory by viewModel.watchHistory.collectAsState()
 
     if (selectedSeries != null) {
         SeriesDetailView(
             series = selectedSeries!!,
             info = selectedSeriesInfo,
+            watchHistory = watchHistory,
             isFavorite = viewModel.isFavorite(selectedSeries!!.seriesId.toString(), ContentType.SERIES),
             onBack = { viewModel.closeSeriesDetails() },
             onToggleFavorite = {
@@ -241,6 +243,7 @@ fun SeriesScreen(
 private fun SeriesDetailView(
     series: XtreamSeries,
     info: XtreamSeriesInfoResponse?,
+    watchHistory: List<com.novastream.iptv.data.local.WatchHistoryEntity>,
     isFavorite: Boolean,
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -250,6 +253,9 @@ private fun SeriesDetailView(
     val seasonsMap = remember(info) { info?.parsedEpisodesBySeason().orEmpty() }
     val seasonNumbers = remember(seasonsMap) { seasonsMap.keys.toList() }
     var selectedSeason by remember(seasonNumbers) { mutableStateOf(seasonNumbers.firstOrNull() ?: 1) }
+    val historyByEpisodeId = remember(watchHistory) {
+        watchHistory.filter { it.contentType == ContentType.SERIES }.associateBy { it.itemId }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -330,6 +336,8 @@ private fun SeriesDetailView(
 
             val episodes = seasonsMap[selectedSeason].orEmpty()
             items(episodes, key = { it.id }) { ep ->
+                val epHistory = historyByEpisodeId[ep.id]
+                val canResume = epHistory != null && epHistory.positionMs > 2000L && epHistory.progressFraction() < 0.95f
                 FocusableCard(
                     onClick = { onPlayEpisode(selectedSeason, ep) },
                     modifier = Modifier.fillMaxWidth()
@@ -358,6 +366,17 @@ private fun SeriesDetailView(
                                 )
                             }
                             Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                            if (canResume && epHistory != null && epHistory.durationMs > 0L) {
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    progress = { epHistory.progressFraction() },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(4.dp)
+                                        .align(Alignment.BottomCenter),
+                                    color = NovaColors.AccentGreen,
+                                    trackColor = Color.Black.copy(alpha = 0.6f)
+                                )
+                            }
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -369,7 +388,14 @@ private fun SeriesDetailView(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (!ep.info?.duration.isNullOrBlank()) {
+                            if (canResume && epHistory != null) {
+                                Text(
+                                    text = "${strings.resumeFrom} ${formatEpResumeTime(epHistory.positionMs)}",
+                                    color = NovaColors.AccentGreen,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            } else if (!ep.info?.duration.isNullOrBlank()) {
                                 Text(ep.info!!.duration!!, color = NovaColors.TextSecondary, fontSize = 12.sp)
                             }
                         }
@@ -378,4 +404,12 @@ private fun SeriesDetailView(
             }
         }
     }
+}
+
+private fun formatEpResumeTime(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val h = totalSec / 3600L
+    val m = (totalSec % 3600L) / 60L
+    val s = totalSec % 60L
+    return if (h > 0) String.format("%d:%02d:%02d", h, m, s) else String.format("%02d:%02d", m, s)
 }

@@ -70,14 +70,21 @@ fun MoviesScreen(
 ) {
     val selectedVod by viewModel.selectedVod.collectAsState()
     val selectedVodInfo by viewModel.selectedVodInfo.collectAsState()
+    val watchHistory by viewModel.watchHistory.collectAsState()
 
     if (selectedVod != null) {
+        val savedHistory = remember(watchHistory, selectedVod) {
+            watchHistory.firstOrNull {
+                it.contentType == ContentType.VOD && it.itemId == selectedVod!!.streamId.toString()
+            }
+        }
         MovieDetailView(
             vod = selectedVod!!,
             info = selectedVodInfo,
+            savedHistory = savedHistory,
             isFavorite = viewModel.isFavorite(selectedVod!!.streamId.toString(), ContentType.VOD),
             onBack = { viewModel.closeVodDetails() },
-            onPlay = { viewModel.playVod(selectedVod!!) },
+            onPlay = { startOver -> viewModel.playVod(selectedVod!!, startFromBeginning = startOver) },
             onToggleFavorite = {
                 viewModel.toggleFavorite(
                     itemId = selectedVod!!.streamId.toString(),
@@ -234,14 +241,16 @@ fun MoviesScreen(
 private fun MovieDetailView(
     vod: XtreamVodStream,
     info: XtreamVodInfoResponse?,
+    savedHistory: com.novastream.iptv.data.local.WatchHistoryEntity?,
     isFavorite: Boolean,
     onBack: () -> Unit,
-    onPlay: () -> Unit,
+    onPlay: (startFromBeginning: Boolean) -> Unit,
     onToggleFavorite: () -> Unit
 ) {
     val strings = LocalStrings.current
     val vodInfo = info?.info
     val backdrop = vodInfo?.firstBackdrop() ?: vod.streamIcon
+    val canResume = savedHistory != null && savedHistory.positionMs > 2000L && savedHistory.progressFraction() < 0.95f
 
     Column(
         modifier = Modifier
@@ -274,6 +283,17 @@ private fun MovieDetailView(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
+                if (canResume && savedHistory != null && savedHistory.durationMs > 0L) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { savedHistory.progressFraction() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .align(Alignment.BottomCenter),
+                        color = NovaColors.Primary,
+                        trackColor = Color.Black.copy(alpha = 0.6f)
+                    )
+                }
             }
 
             Column(
@@ -294,14 +314,29 @@ private fun MovieDetailView(
                     Text("${strings.genre}: ${vodInfo!!.genre}", color = NovaColors.TextSecondary, fontSize = 13.sp)
                 }
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
-                        onClick = onPlay,
-                        colors = ButtonDefaults.buttonColors(containerColor = NovaColors.Primary)
+                        onClick = { onPlay(false) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (canResume) NovaColors.AccentGreen else NovaColors.Primary
+                        )
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color(0xFF041421))
                         Spacer(Modifier.width(6.dp))
-                        Text(strings.playNow, color = Color(0xFF041421), fontWeight = FontWeight.Bold)
+                        val btnText = if (canResume && savedHistory != null) {
+                            "${strings.resumeFrom} ${formatResumeTime(savedHistory.positionMs)}"
+                        } else {
+                            strings.playNow
+                        }
+                        Text(btnText, color = Color(0xFF041421), fontWeight = FontWeight.Bold)
+                    }
+                    if (canResume) {
+                        OutlinedButton(onClick = { onPlay(true) }) {
+                            Text(
+                                text = if (strings.isArabic) "من البداية" else "Start Over",
+                                color = NovaColors.TextPrimary
+                            )
+                        }
                     }
                     OutlinedButton(onClick = onToggleFavorite) {
                         Icon(
@@ -330,4 +365,12 @@ private fun MovieDetailView(
             Text("${strings.director}: ${vodInfo!!.director}", color = NovaColors.TextSecondary, fontSize = 13.sp)
         }
     }
+}
+
+private fun formatResumeTime(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val h = totalSec / 3600L
+    val m = (totalSec % 3600L) / 60L
+    val s = totalSec % 60L
+    return if (h > 0) String.format("%d:%02d:%02d", h, m, s) else String.format("%02d:%02d", m, s)
 }

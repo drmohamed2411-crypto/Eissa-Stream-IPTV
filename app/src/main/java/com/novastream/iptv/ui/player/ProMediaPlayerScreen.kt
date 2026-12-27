@@ -2,6 +2,8 @@ package com.novastream.iptv.ui.player
 
 import android.app.Activity
 import android.app.PictureInPictureParams
+import android.content.Context
+import android.media.AudioManager
 import android.os.Build
 import android.util.Rational
 import android.view.KeyEvent as AndroidKeyEvent
@@ -13,8 +15,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,6 +60,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -72,12 +76,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlin.math.abs
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -148,13 +154,14 @@ fun ProMediaPlayerScreen(
     }
 
     // Load media whenever playback item changes
-    LaunchedEffect(playback.streamUrl, playback.itemId) {
+    LaunchedEffect(playback.streamUrl, playback.itemId, playback.startPositionMs) {
         playerError = null
         isBuffering = true
         val mediaItem = MediaItem.fromUri(playback.streamUrl)
-        exoPlayer.setMediaItem(mediaItem)
         if (playback.startPositionMs > 0L && playback.contentType != ContentType.LIVE) {
-            exoPlayer.seekTo(playback.startPositionMs)
+            exoPlayer.setMediaItem(mediaItem, playback.startPositionMs)
+        } else {
+            exoPlayer.setMediaItem(mediaItem)
         }
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
@@ -229,6 +236,24 @@ fun ProMediaPlayerScreen(
         }
     }
 
+    var gestureHudText by remember { mutableStateOf<String?>(null) }
+    var gestureHudTick by remember { mutableIntStateOf(0) }
+    var currentBrightness by remember {
+        mutableFloatStateOf(
+            activity?.window?.attributes?.screenBrightness?.takeIf { it in 0f..1f } ?: 0.6f
+        )
+    }
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
+
+    LaunchedEffect(gestureHudTick) {
+        if (gestureHudText != null) {
+            delay(1100L)
+            gestureHudText = null
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -283,13 +308,119 @@ fun ProMediaPlayerScreen(
                     else -> false
                 }
             }
-            .clickable {
-                if (showChannelDrawer) {
-                    showChannelDrawer = false
-                } else {
-                    showControls = !showControls
-                    interactionTick++
-                }
+            .pointerInput(playback.itemId, playback.contentType, durationMs) {
+                detectTapGestures(
+                    onTap = {
+                        if (showChannelDrawer) {
+                            showChannelDrawer = false
+                        } else {
+                            showControls = !showControls
+                            interactionTick++
+                        }
+                    },
+                    onDoubleTap = { offset ->
+                        if (playback.contentType != ContentType.LIVE) {
+                            val isRight = offset.x > size.width / 2f
+                            val delta = if (isRight) 10_000L else -10_000L
+                            val target = (exoPlayer.currentPosition + delta)
+                                .coerceIn(0L, durationMs.coerceAtLeast(0L))
+                            exoPlayer.seekTo(target)
+                            currentPosMs = target
+                            gestureHudText = if (isRight) "+10s ⏩" else "⏪ -10s"
+                            gestureHudTick++
+                        } else {
+                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            showControls = true
+                            interactionTick++
+                        }
+                    }
+                )
+            }
+            .pointerInput(playback.itemId, playback.contentType, durationMs) {
+                var dragMode = 0 // 0=none, 1=seek, 2=brightness(left), 3=volume(right), 4=swipeDownClose(center)
+                var startX = 0f
+                var totalDx = 0f
+                var totalDy = 0f
+                var initialSeekPos = 0L
+                var initialVolume = 0f
+                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+
+                detectDragGestures(
+                    onDragStart = { offset ->
+                        dragMode = 0
+                        startX = offset.x
+                        totalDx = 0f
+                        totalDy = 0f
+                        initialSeekPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                        initialVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVol
+                    },
+                    onDragEnd = {
+                        if (dragMode == 1 && playback.contentType != ContentType.LIVE) {
+                            val deltaMs = ((totalDx / size.width.coerceAtLeast(1)) * 120_000f).toLong()
+                            val target = (initialSeekPos + deltaMs).coerceIn(0L, durationMs.coerceAtLeast(0L))
+                            exoPlayer.seekTo(target)
+                            currentPosMs = target
+                        } else if (dragMode == 4 && totalDy > size.height * 0.22f) {
+                            viewModel.savePlaybackProgress(playback, currentPosMs, durationMs)
+                            onClose()
+                        }
+                        dragMode = 0
+                    },
+                    onDragCancel = { dragMode = 0 },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        totalDx += dragAmount.x
+                        totalDy += dragAmount.y
+
+                        if (dragMode == 0 && (abs(totalDx) > 24f || abs(totalDy) > 24f)) {
+                            dragMode = if (abs(totalDx) > abs(totalDy)) {
+                                if (playback.contentType != ContentType.LIVE) 1 else 0
+                            } else {
+                                val third = size.width / 3f
+                                when {
+                                    startX < third -> 2 // Left: Brightness
+                                    startX > third * 2f -> 3 // Right: Volume
+                                    else -> 4 // Center: Swipe down to close (like YouTube)
+                                }
+                            }
+                        }
+
+                        when (dragMode) {
+                            1 -> {
+                                val deltaMs = ((totalDx / size.width.coerceAtLeast(1)) * 120_000f).toLong()
+                                val target = (initialSeekPos + deltaMs).coerceIn(0L, durationMs.coerceAtLeast(0L))
+                                val sign = if (deltaMs >= 0) "+" else "-"
+                                gestureHudText = "${formatTime(target)} ($sign${abs(deltaMs / 1000L)}s)"
+                                gestureHudTick++
+                            }
+                            2 -> {
+                                val delta = -dragAmount.y / size.height.coerceAtLeast(1)
+                                currentBrightness = (currentBrightness + delta).coerceIn(0.05f, 1f)
+                                activity?.window?.let { win ->
+                                    val lp = win.attributes
+                                    lp.screenBrightness = currentBrightness
+                                    win.attributes = lp
+                                }
+                                gestureHudText = "☀ ${(currentBrightness * 100).toInt()}%"
+                                gestureHudTick++
+                            }
+                            3 -> {
+                                val delta = -totalDy / size.height.coerceAtLeast(1)
+                                val newFrac = (initialVolume + delta).coerceIn(0f, 1f)
+                                val volIndex = (newFrac * maxVol).toInt().coerceIn(0, maxVol)
+                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, volIndex, 0)
+                                gestureHudText = "🔊 ${(newFrac * 100).toInt()}%"
+                                gestureHudTick++
+                            }
+                            4 -> {
+                                if (totalDy > 40f) {
+                                    gestureHudText = if (strings.isArabic) "⬇ اسحب للأسفل للإغلاق" else "⬇ Swipe down to close"
+                                    gestureHudTick++
+                                }
+                            }
+                        }
+                    }
+                )
             }
     ) {
         // Video Surface
@@ -314,6 +445,24 @@ fun ProMediaPlayerScreen(
             },
             modifier = Modifier.fillMaxSize()
         )
+
+        // YouTube-style Gesture Feedback HUD (Volume, Brightness, Seek, Swipe-down)
+        if (gestureHudText != null && !isInPipMode) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.Black.copy(alpha = 0.78f))
+                    .padding(horizontal = 22.dp, vertical = 12.dp)
+            ) {
+                Text(
+                    text = gestureHudText!!,
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
 
         if (isBuffering) {
             CircularProgressIndicator(
