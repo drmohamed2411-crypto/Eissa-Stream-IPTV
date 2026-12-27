@@ -22,20 +22,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -48,15 +37,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.novastream.iptv.ui.MainViewModel
-import com.novastream.iptv.ui.components.FocusableChip
 import com.novastream.iptv.ui.i18n.LocalStrings
 import com.novastream.iptv.ui.theme.NovaColors
-import java.net.URLEncoder
 
 private const val YOUTUBE_MOBILE_UA =
     "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
@@ -70,24 +56,12 @@ fun YouTubeScreen(
     val strings = LocalStrings.current
     val forcePaused by viewModel.youtubeForcePaused.collectAsState()
 
-    var searchQuery by remember { mutableStateOf("") }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var loadProgress by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(true) }
     var pageError by remember { mutableStateOf<String?>(null) }
     var customFullscreenView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
-
-    fun loadUrl(url: String) {
-        pageError = null
-        webViewRef?.loadUrl(url)
-    }
-
-    fun performSearch(query: String) {
-        if (query.isBlank()) return
-        val enc = URLEncoder.encode(query.trim(), "UTF-8")
-        loadUrl("https://m.youtube.com/results?search_query=$enc")
-    }
 
     // Automatically pause/mute YouTube immediately when Prayer / Adhan time triggers!
     LaunchedEffect(forcePaused) {
@@ -123,127 +97,57 @@ fun YouTubeScreen(
             customViewCallback?.onCustomViewHidden()
             customFullscreenView = null
             customViewCallback = null
-        } else {
+        } else if (webViewRef?.canGoBack() == true) {
             webViewRef?.goBack()
+        } else {
+            onNavigateBack()
         }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(NovaColors.Background)
+            .background(Color.Black)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Compact YouTube Search & Quick Shortcuts Bar (hidden when video is fullscreen)
-            if (customFullscreenView == null) {
-                Column(
+            // Subtle 2.5dp loading indicator only while loading
+            if (customFullscreenView == null && isLoading && loadProgress in 1..99) {
+                LinearProgressIndicator(
+                    progress = { loadProgress / 100f },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(NovaColors.Surface)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .height(2.5.dp),
+                    color = NovaColors.AccentRed,
+                    trackColor = Color.Black
+                )
+            }
+
+            // Compact error bar only if network fails
+            if (customFullscreenView == null && pageError != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(NovaColors.AccentRed.copy(alpha = 0.2f))
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        IconButton(onClick = {
-                            if (webViewRef?.canGoBack() == true) {
-                                webViewRef?.goBack()
-                            } else {
-                                onNavigateBack()
-                            }
-                        }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.youtubeBack, tint = NovaColors.TextPrimary)
-                        }
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = { Text(strings.youtubeSearchHint, color = NovaColors.TextSecondary) },
-                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = NovaColors.AccentRed) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { performSearch(searchQuery) }),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = NovaColors.AccentRed,
-                                unfocusedBorderColor = NovaColors.BorderSubtle,
-                                focusedContainerColor = NovaColors.SurfaceElevated,
-                                unfocusedContainerColor = NovaColors.Background,
-                                focusedTextColor = NovaColors.TextPrimary,
-                                unfocusedTextColor = NovaColors.TextPrimary
-                            ),
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(onClick = {
-                            pageError = null
-                            webViewRef?.reload()
-                        }) {
-                            Icon(Icons.Default.Refresh, contentDescription = strings.youtubeReload, tint = NovaColors.TextPrimary)
-                        }
-                    }
-
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item {
-                            FocusableChip(
-                                label = strings.youtubeHome,
-                                selected = false,
-                                onClick = { loadUrl("https://m.youtube.com") }
-                            )
-                        }
-                        item {
-                            FocusableChip(
-                                label = strings.youtubeQuran,
-                                selected = false,
-                                onClick = { performSearch("القرآن الكريم بث مباشر") }
-                            )
-                        }
-                        item {
-                            FocusableChip(
-                                label = strings.youtubeNews,
-                                selected = false,
-                                onClick = { performSearch("اخبار مباشر") }
-                            )
-                        }
-                        item {
-                            FocusableChip(
-                                label = strings.youtubeSports,
-                                selected = false,
-                                onClick = { performSearch("ملخص مباريات اليوم") }
-                            )
-                        }
-                    }
-                }
-
-                if (isLoading && loadProgress in 1..99) {
-                    LinearProgressIndicator(
-                        progress = { loadProgress / 100f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(3.dp),
+                    Text(
+                        text = pageError!!,
                         color = NovaColors.AccentRed,
-                        trackColor = NovaColors.Surface
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f)
                     )
-                }
-
-                if (pageError != null) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(NovaColors.AccentRed.copy(alpha = 0.2f))
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Text(
-                            text = pageError!!,
-                            color = NovaColors.AccentRed,
-                            fontSize = 12.sp
-                        )
+                    TextButton(onClick = {
+                        pageError = null
+                        webViewRef?.reload()
+                    }) {
+                        Text(strings.retry, color = NovaColors.TextPrimary, fontSize = 12.sp)
                     }
                 }
             }
 
-            // Embedded YouTube WebView with Chrome UA, Cookies, Hardware Accel & intent:// interception
+            // Full-bleed native-like YouTube WebView (no extra top toolbar)
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
@@ -261,7 +165,6 @@ fun YouTubeScreen(
                         settings.apply {
                             javaScriptEnabled = true
                             domStorageEnabled = true
-                            databaseEnabled = true
                             mediaPlaybackRequiresUserGesture = false
                             loadWithOverviewMode = true
                             useWideViewPort = true
@@ -281,11 +184,9 @@ fun YouTubeScreen(
                             ): Boolean {
                                 val uri = request?.url ?: return false
                                 val scheme = uri.scheme?.lowercase().orEmpty()
-                                // Keep normal web navigation inside the WebView
                                 if (scheme == "http" || scheme == "https") {
                                     return false
                                 }
-                                // Block intent://, vnd.youtube:, market:// redirects that cause ERR_UNKNOWN_URL_SCHEME
                                 val fallback = uri.getQueryParameter("browser_fallback_url")
                                 if (!fallback.isNullOrBlank() && fallback.startsWith("http")) {
                                     view?.loadUrl(fallback)
