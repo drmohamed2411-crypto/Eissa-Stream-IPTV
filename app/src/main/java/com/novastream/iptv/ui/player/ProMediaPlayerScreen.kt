@@ -12,6 +12,7 @@ import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
@@ -39,18 +40,18 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.AspectRatio
-import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.ClosedCaption
-import androidx.compose.material.icons.filled.FastForward
-import androidx.compose.material.icons.filled.FastRewind
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PictureInPictureAlt
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.List
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -71,6 +72,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -562,12 +564,12 @@ fun ProMediaPlayerScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .align(Alignment.TopCenter)
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                            .padding(horizontal = 22.dp, vertical = 18.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         PlayerActionButton(
-                            icon = Icons.AutoMirrored.Filled.ArrowBack,
+                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = null,
                             modifier = Modifier.focusProperties { down = playPauseFocusRequester },
                             onClick = {
@@ -580,9 +582,9 @@ fun ProMediaPlayerScreen(
                                 if (playback.contentType == ContentType.LIVE) {
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(4.dp))
+                                            .clip(RoundedCornerShape(6.dp))
                                             .background(NovaColors.AccentRed)
-                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            .padding(horizontal = 8.dp, vertical = 2.dp)
                                     ) {
                                         Text("LIVE", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                     }
@@ -592,7 +594,7 @@ fun ProMediaPlayerScreen(
                                     text = playback.title,
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 17.sp,
+                                    fontSize = 18.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -606,17 +608,19 @@ fun ProMediaPlayerScreen(
                             }
                         }
 
-                        // Quick Action Buttons (TV D-Pad focusable with bright ring!)
+                        // Premium Glassmorphic Settings Pills
                         if (playback.contentType == ContentType.LIVE && playback.liveChannelList.isNotEmpty()) {
                             PlayerActionButton(
-                                icon = Icons.AutoMirrored.Filled.List,
+                                icon = Icons.AutoMirrored.Rounded.List,
+                                label = strings.channelsList,
                                 contentDescription = strings.channelsList,
                                 modifier = Modifier.focusProperties { down = playPauseFocusRequester },
                                 onClick = { showChannelDrawer = true }
                             )
                         }
                         PlayerActionButton(
-                            icon = Icons.Default.AspectRatio,
+                            icon = Icons.Rounded.AspectRatio,
+                            label = aspectMode.name,
                             contentDescription = strings.aspectRatio,
                             modifier = Modifier.focusProperties { down = playPauseFocusRequester },
                             onClick = {
@@ -629,20 +633,22 @@ fun ProMediaPlayerScreen(
                             }
                         )
                         PlayerActionButton(
-                            icon = Icons.Default.Audiotrack,
+                            icon = Icons.Rounded.GraphicEq,
+                            label = strings.audioTrack,
                             contentDescription = strings.audioTrack,
                             modifier = Modifier.focusProperties { down = playPauseFocusRequester },
                             onClick = { showAudioDialog = true }
                         )
                         PlayerActionButton(
-                            icon = Icons.Default.ClosedCaption,
+                            icon = Icons.Rounded.Subtitles,
+                            label = strings.subtitles,
                             contentDescription = strings.subtitles,
                             modifier = Modifier.focusProperties { down = playPauseFocusRequester },
                             onClick = { showSubtitleDialog = true }
                         )
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
                             PlayerActionButton(
-                                icon = Icons.Default.PictureInPictureAlt,
+                                icon = Icons.Rounded.PictureInPictureAlt,
                                 contentDescription = strings.pipMode,
                                 modifier = Modifier.focusProperties { down = playPauseFocusRequester },
                                 onClick = {
@@ -657,26 +663,25 @@ fun ProMediaPlayerScreen(
                         }
                     }
 
-                    // Center Playback Controls (Rewind -10s / Play-Pause / Forward +10s)
-                    // Pressing DPAD_DOWN from any center button jumps straight onto the Seek Bar!
+                    // Center Playback Controls (Replay 10s / Glowing Play-Pause Orb / Forward 10s)
                     Row(
                         modifier = Modifier.align(Alignment.Center),
-                        horizontalArrangement = Arrangement.spacedBy(28.dp),
+                        horizontalArrangement = Arrangement.spacedBy(32.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (playback.contentType == ContentType.LIVE) {
                             PlayerActionButton(
-                                icon = Icons.Default.SkipPrevious,
+                                icon = Icons.Rounded.SkipPrevious,
                                 contentDescription = null,
-                                sizeDp = 56,
+                                sizeDp = 58,
                                 iconSizeDp = 30,
                                 onClick = { zapChannel(-1); interactionTick++ }
                             )
                         } else {
                             PlayerActionButton(
-                                icon = Icons.Default.FastRewind,
+                                icon = Icons.Rounded.Replay10,
                                 contentDescription = null,
-                                sizeDp = 56,
+                                sizeDp = 58,
                                 iconSizeDp = 30,
                                 modifier = if (hasSeekBar) Modifier.focusProperties { down = seekBarFocusRequester } else Modifier,
                                 onClick = {
@@ -691,12 +696,11 @@ fun ProMediaPlayerScreen(
                         }
 
                         PlayerActionButton(
-                            icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            icon = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = null,
-                            sizeDp = 70,
-                            iconSizeDp = 38,
-                            containerColor = NovaColors.Primary,
-                            iconTint = Color(0xFF041421),
+                            sizeDp = 76,
+                            iconSizeDp = 42,
+                            isPrimaryOrb = true,
                             modifier = Modifier
                                 .focusRequester(playPauseFocusRequester)
                                 .then(
@@ -711,17 +715,17 @@ fun ProMediaPlayerScreen(
 
                         if (playback.contentType == ContentType.LIVE) {
                             PlayerActionButton(
-                                icon = Icons.Default.SkipNext,
+                                icon = Icons.Rounded.SkipNext,
                                 contentDescription = null,
-                                sizeDp = 56,
+                                sizeDp = 58,
                                 iconSizeDp = 30,
                                 onClick = { zapChannel(1); interactionTick++ }
                             )
                         } else {
                             PlayerActionButton(
-                                icon = Icons.Default.FastForward,
+                                icon = Icons.Rounded.Forward10,
                                 contentDescription = null,
-                                sizeDp = 56,
+                                sizeDp = 58,
                                 iconSizeDp = 30,
                                 modifier = if (hasSeekBar) Modifier.focusProperties { down = seekBarFocusRequester } else Modifier,
                                 onClick = {
@@ -984,33 +988,63 @@ private fun PlayerActionButton(
     contentDescription: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    sizeDp: Int = 46,
-    iconSizeDp: Int = 24,
-    containerColor: Color = Color.Black.copy(alpha = 0.55f),
-    iconTint: Color = Color.White
+    label: String? = null,
+    sizeDp: Int = 44,
+    iconSizeDp: Int = 22,
+    isPrimaryOrb: Boolean = false
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.12f else 1f,
+        label = "playerBtnScale"
+    )
+    val shape = if (label != null) RoundedCornerShape(50) else CircleShape
+    val bgBrush = when {
+        isPrimaryOrb && isFocused -> Brush.linearGradient(listOf(NovaColors.AccentGold, Color(0xFFFBBF24)))
+        isPrimaryOrb -> Brush.linearGradient(listOf(NovaColors.Primary, NovaColors.PrimaryDark))
+        isFocused -> Brush.linearGradient(listOf(Color.White.copy(alpha = 0.95f), Color(0xFFE2E8F0)))
+        else -> Brush.linearGradient(listOf(Color(0xFF0F172A).copy(alpha = 0.72f), Color(0xFF1E293B).copy(alpha = 0.68f)))
+    }
+    val borderColor = when {
+        isFocused -> if (isPrimaryOrb) Color.White else NovaColors.Primary
+        isPrimaryOrb -> Color.White.copy(alpha = 0.45f)
+        else -> Color.White.copy(alpha = 0.2f)
+    }
+    val tint = when {
+        isPrimaryOrb -> Color(0xFF041421)
+        isFocused -> Color(0xFF0B0E14)
+        else -> Color.White
+    }
+
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(sizeDp.dp)
-            .clip(CircleShape)
-            .background(if (isFocused) NovaColors.AccentGold else containerColor)
-            .border(
-                width = if (isFocused) 3.dp else 1.dp,
-                color = if (isFocused) Color.White else Color.White.copy(alpha = 0.25f),
-                shape = CircleShape
-            )
+            .scale(scale)
+            .then(if (label != null) Modifier.height(42.dp) else Modifier.size(sizeDp.dp))
+            .clip(shape)
+            .background(bgBrush)
+            .border(width = if (isFocused) 2.5.dp else 1.dp, color = borderColor, shape = shape)
             .onFocusChanged { isFocused = it.isFocused }
             .focusable()
             .clickable(onClick = onClick)
+            .then(if (label != null) Modifier.padding(horizontal = 14.dp) else Modifier)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = if (isFocused) Color(0xFF1F1300) else iconTint,
-            modifier = Modifier.size(iconSizeDp.dp)
-        )
+        if (label != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(imageVector = icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(18.dp))
+                Text(text = label, color = tint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(iconSizeDp.dp)
+            )
+        }
     }
 }
 
@@ -1033,20 +1067,13 @@ private fun TvSeekBar(
                 text = if (isArabic) "◀ ▶ اضغط أو استمر بالضغط للتجري السريع" else "◀ ▶ Press or hold Left/Right to scrub",
                 color = NovaColors.AccentGold,
                 fontSize = 12.sp,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.SemiBold
             )
         }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(34.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(if (isFocused) Color.White.copy(alpha = 0.14f) else Color.Transparent)
-                .border(
-                    width = if (isFocused) 2.dp else 0.dp,
-                    color = if (isFocused) NovaColors.AccentGold else Color.Transparent,
-                    shape = RoundedCornerShape(12.dp)
-                )
+                .height(28.dp)
                 .onFocusChanged { isFocused = it.isFocused }
                 .focusable()
                 .onPreviewKeyEvent { keyEvent ->
@@ -1095,45 +1122,48 @@ private fun TvSeekBar(
                             onHudMessage("${formatTime(target)} / ${formatTime(durationMs)}")
                         }
                     }
-                }
-                .padding(horizontal = 12.dp),
+                },
             contentAlignment = Alignment.Center
         ) {
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(22.dp)
+                    .height(24.dp)
             ) {
-                val trackHeight = if (isFocused) 8.dp.toPx() else 5.dp.toPx()
+                val trackHeight = if (isFocused) 6.dp.toPx() else 4.dp.toPx()
                 val centerY = size.height / 2f
                 val corner = CornerRadius(trackHeight / 2f, trackHeight / 2f)
 
-                // Background track
+                // Subtle translucent cinema track
                 drawRoundRect(
-                    color = Color.White.copy(alpha = 0.28f),
+                    color = Color.White.copy(alpha = 0.24f),
                     topLeft = Offset(0f, centerY - trackHeight / 2f),
                     size = Size(size.width, trackHeight),
                     cornerRadius = corner
                 )
-                // Progress track
+                // Active progress bar (glowing cyan or gold when focused)
                 val activeWidth = size.width * fraction
+                val activeColor = if (isFocused) NovaColors.AccentGold else NovaColors.Primary
                 drawRoundRect(
-                    color = if (isFocused) NovaColors.AccentGold else NovaColors.Primary,
+                    color = activeColor,
                     topLeft = Offset(0f, centerY - trackHeight / 2f),
                     size = Size(activeWidth, trackHeight),
                     cornerRadius = corner
                 )
-                // Thumb circle
-                val thumbRadius = if (isFocused) 10.dp.toPx() else 7.dp.toPx()
+                // Sleek small circular dot thumb with soft outer halo on focus
+                val thumbRadius = if (isFocused) 8.dp.toPx() else 5.5.dp.toPx()
+                val cx = activeWidth.coerceIn(thumbRadius, (size.width - thumbRadius).coerceAtLeast(thumbRadius))
+                if (isFocused) {
+                    drawCircle(
+                        color = NovaColors.AccentGold.copy(alpha = 0.32f),
+                        radius = thumbRadius * 1.75f,
+                        center = Offset(cx, centerY)
+                    )
+                }
                 drawCircle(
                     color = Color.White,
                     radius = thumbRadius,
-                    center = Offset(activeWidth.coerceIn(thumbRadius, (size.width - thumbRadius).coerceAtLeast(thumbRadius)), centerY)
-                )
-                drawCircle(
-                    color = if (isFocused) NovaColors.AccentGold else NovaColors.Primary,
-                    radius = thumbRadius * 0.55f,
-                    center = Offset(activeWidth.coerceIn(thumbRadius, (size.width - thumbRadius).coerceAtLeast(thumbRadius)), centerY)
+                    center = Offset(cx, centerY)
                 )
             }
         }
