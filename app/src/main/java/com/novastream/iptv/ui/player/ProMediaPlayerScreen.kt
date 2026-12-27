@@ -14,11 +14,13 @@ import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,11 +54,10 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -71,8 +72,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -81,8 +86,10 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -142,6 +149,7 @@ fun ProMediaPlayerScreen(
 
     val rootFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
+    val seekBarFocusRequester = remember { FocusRequester() }
 
     val exoPlayer = remember(context) {
         val httpFactory = DefaultHttpDataSource.Factory()
@@ -527,233 +535,259 @@ fun ProMediaPlayerScreen(
             }
         }
 
-        // Pro Controls Overlay (hidden automatically in PiP mode)
+        // Pro Controls Overlay (forced LTR like YouTube TV so Left=Rewind & Right=Forward even in Arabic UI)
         AnimatedVisibility(
             visible = showControls && !isInPipMode && !showChannelDrawer,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.Black.copy(alpha = 0.78f),
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.85f)
-                            )
-                        )
-                    )
-            ) {
-                // Top Bar
-                Row(
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                val hasSeekBar = playback.contentType != ContentType.LIVE && durationMs > 0L
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.TopCenter)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Black.copy(alpha = 0.78f),
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.88f)
+                                )
+                            )
+                        )
                 ) {
-                    PlayerActionButton(
-                        icon = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = null,
-                        onClick = {
-                            viewModel.savePlaybackProgress(playback, currentPosMs, durationMs)
-                            onClose()
-                        }
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (playback.contentType == ContentType.LIVE) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(NovaColors.AccentRed)
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Text("LIVE", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    // Top Bar
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.TopCenter)
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PlayerActionButton(
+                            icon = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = null,
+                            modifier = Modifier.focusProperties { down = playPauseFocusRequester },
+                            onClick = {
+                                viewModel.savePlaybackProgress(playback, currentPosMs, durationMs)
+                                onClose()
+                            }
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (playback.contentType == ContentType.LIVE) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(NovaColors.AccentRed)
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text("LIVE", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Spacer(Modifier.width(8.dp))
                                 }
-                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = playback.title,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 17.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                            Text(
-                                text = playback.title,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 17.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            val epgNow = if (playback.contentType == ContentType.LIVE) {
+                                epgCache[playback.itemId.toIntOrNull()]?.firstOrNull()?.decodedTitle()
+                            } else null
+                            val sub = epgNow?.takeIf { it.isNotBlank() } ?: playback.subtitle
+                            if (sub.isNotBlank() && sub != "LIVE") {
+                                Text(sub, color = NovaColors.Primary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+
+                        // Quick Action Buttons (TV D-Pad focusable with bright ring!)
+                        if (playback.contentType == ContentType.LIVE && playback.liveChannelList.isNotEmpty()) {
+                            PlayerActionButton(
+                                icon = Icons.AutoMirrored.Filled.List,
+                                contentDescription = strings.channelsList,
+                                modifier = Modifier.focusProperties { down = playPauseFocusRequester },
+                                onClick = { showChannelDrawer = true }
                             )
                         }
-                        val epgNow = if (playback.contentType == ContentType.LIVE) {
-                            epgCache[playback.itemId.toIntOrNull()]?.firstOrNull()?.decodedTitle()
-                        } else null
-                        val sub = epgNow?.takeIf { it.isNotBlank() } ?: playback.subtitle
-                        if (sub.isNotBlank() && sub != "LIVE") {
-                            Text(sub, color = NovaColors.Primary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-
-                    // Quick Action Buttons (TV D-Pad focusable with bright ring!)
-                    if (playback.contentType == ContentType.LIVE && playback.liveChannelList.isNotEmpty()) {
                         PlayerActionButton(
-                            icon = Icons.AutoMirrored.Filled.List,
-                            contentDescription = strings.channelsList,
-                            onClick = { showChannelDrawer = true }
-                        )
-                    }
-                    PlayerActionButton(
-                        icon = Icons.Default.AspectRatio,
-                        contentDescription = strings.aspectRatio,
-                        onClick = {
-                            aspectMode = when (aspectMode) {
-                                AspectRatioMode.FIT -> AspectRatioMode.FILL
-                                AspectRatioMode.FILL -> AspectRatioMode.ZOOM
-                                AspectRatioMode.ZOOM -> AspectRatioMode.FIT
-                            }
-                            interactionTick++
-                        }
-                    )
-                    PlayerActionButton(
-                        icon = Icons.Default.Audiotrack,
-                        contentDescription = strings.audioTrack,
-                        onClick = { showAudioDialog = true }
-                    )
-                    PlayerActionButton(
-                        icon = Icons.Default.ClosedCaption,
-                        contentDescription = strings.subtitles,
-                        onClick = { showSubtitleDialog = true }
-                    )
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
-                        PlayerActionButton(
-                            icon = Icons.Default.PictureInPictureAlt,
-                            contentDescription = strings.pipMode,
+                            icon = Icons.Default.AspectRatio,
+                            contentDescription = strings.aspectRatio,
+                            modifier = Modifier.focusProperties { down = playPauseFocusRequester },
                             onClick = {
-                                runCatching {
-                                    val params = PictureInPictureParams.Builder()
-                                        .setAspectRatio(Rational(16, 9))
-                                        .build()
-                                    activity.enterPictureInPictureMode(params)
+                                aspectMode = when (aspectMode) {
+                                    AspectRatioMode.FIT -> AspectRatioMode.FILL
+                                    AspectRatioMode.FILL -> AspectRatioMode.ZOOM
+                                    AspectRatioMode.ZOOM -> AspectRatioMode.FIT
                                 }
-                            }
-                        )
-                    }
-                }
-
-                // Center Playback Controls (Rewind -10s / Play-Pause / Forward +10s)
-                Row(
-                    modifier = Modifier.align(Alignment.Center),
-                    horizontalArrangement = Arrangement.spacedBy(28.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (playback.contentType == ContentType.LIVE) {
-                        PlayerActionButton(
-                            icon = Icons.Default.SkipPrevious,
-                            contentDescription = null,
-                            sizeDp = 56,
-                            iconSizeDp = 30,
-                            onClick = { zapChannel(-1); interactionTick++ }
-                        )
-                    } else {
-                        PlayerActionButton(
-                            icon = Icons.Default.FastRewind,
-                            contentDescription = null,
-                            sizeDp = 56,
-                            iconSizeDp = 30,
-                            onClick = {
-                                val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
-                                exoPlayer.seekTo(target)
-                                currentPosMs = target
-                                gestureHudText = "⏪ -10s"
-                                gestureHudTick++
                                 interactionTick++
                             }
                         )
-                    }
-
-                    PlayerActionButton(
-                        icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        sizeDp = 70,
-                        iconSizeDp = 38,
-                        containerColor = NovaColors.Primary,
-                        iconTint = Color(0xFF041421),
-                        modifier = Modifier.focusRequester(playPauseFocusRequester),
-                        onClick = {
-                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                            interactionTick++
-                        }
-                    )
-
-                    if (playback.contentType == ContentType.LIVE) {
                         PlayerActionButton(
-                            icon = Icons.Default.SkipNext,
-                            contentDescription = null,
-                            sizeDp = 56,
-                            iconSizeDp = 30,
-                            onClick = { zapChannel(1); interactionTick++ }
+                            icon = Icons.Default.Audiotrack,
+                            contentDescription = strings.audioTrack,
+                            modifier = Modifier.focusProperties { down = playPauseFocusRequester },
+                            onClick = { showAudioDialog = true }
                         )
-                    } else {
                         PlayerActionButton(
-                            icon = Icons.Default.FastForward,
-                            contentDescription = null,
-                            sizeDp = 56,
-                            iconSizeDp = 30,
-                            onClick = {
-                                val target = (exoPlayer.currentPosition + 10_000L).coerceAtMost(durationMs.coerceAtLeast(0L))
-                                exoPlayer.seekTo(target)
-                                currentPosMs = target
-                                gestureHudText = "+10s ⏩"
-                                gestureHudTick++
-                                interactionTick++
-                            }
+                            icon = Icons.Default.ClosedCaption,
+                            contentDescription = strings.subtitles,
+                            modifier = Modifier.focusProperties { down = playPauseFocusRequester },
+                            onClick = { showSubtitleDialog = true }
                         )
-                    }
-                }
-
-                // Bottom Bar (Seek bar for VOD/Series, aspect label)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.BottomCenter)
-                        .padding(horizontal = 20.dp, vertical = 14.dp)
-                ) {
-                    if (playback.contentType != ContentType.LIVE && durationMs > 0L) {
-                        Slider(
-                            value = (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f),
-                            onValueChange = { frac ->
-                                val target = (frac * durationMs).toLong()
-                                currentPosMs = target
-                                exoPlayer.seekTo(target)
-                                interactionTick++
-                            },
-                            colors = SliderDefaults.colors(
-                                thumbColor = NovaColors.Primary,
-                                activeTrackColor = NovaColors.Primary,
-                                inactiveTrackColor = Color.White.copy(alpha = 0.3f)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
+                            PlayerActionButton(
+                                icon = Icons.Default.PictureInPictureAlt,
+                                contentDescription = strings.pipMode,
+                                modifier = Modifier.focusProperties { down = playPauseFocusRequester },
+                                onClick = {
+                                    runCatching {
+                                        val params = PictureInPictureParams.Builder()
+                                            .setAspectRatio(Rational(16, 9))
+                                            .build()
+                                        activity.enterPictureInPictureMode(params)
+                                    }
+                                }
                             )
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(formatTime(currentPosMs), color = Color.White, fontSize = 12.sp)
-                            Text(aspectMode.name, color = NovaColors.AccentGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            Text(formatTime(durationMs), color = Color.White, fontSize = 12.sp)
                         }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "${strings.aspectRatio}: ${aspectMode.name}",
-                                color = NovaColors.AccentGold,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
+                    }
+
+                    // Center Playback Controls (Rewind -10s / Play-Pause / Forward +10s)
+                    // Pressing DPAD_DOWN from any center button jumps straight onto the Seek Bar!
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalArrangement = Arrangement.spacedBy(28.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (playback.contentType == ContentType.LIVE) {
+                            PlayerActionButton(
+                                icon = Icons.Default.SkipPrevious,
+                                contentDescription = null,
+                                sizeDp = 56,
+                                iconSizeDp = 30,
+                                onClick = { zapChannel(-1); interactionTick++ }
                             )
-                            Text("CH▲ / CH▼", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+                        } else {
+                            PlayerActionButton(
+                                icon = Icons.Default.FastRewind,
+                                contentDescription = null,
+                                sizeDp = 56,
+                                iconSizeDp = 30,
+                                modifier = if (hasSeekBar) Modifier.focusProperties { down = seekBarFocusRequester } else Modifier,
+                                onClick = {
+                                    val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                                    exoPlayer.seekTo(target)
+                                    currentPosMs = target
+                                    gestureHudText = "⏪ -10s"
+                                    gestureHudTick++
+                                    interactionTick++
+                                }
+                            )
+                        }
+
+                        PlayerActionButton(
+                            icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            sizeDp = 70,
+                            iconSizeDp = 38,
+                            containerColor = NovaColors.Primary,
+                            iconTint = Color(0xFF041421),
+                            modifier = Modifier
+                                .focusRequester(playPauseFocusRequester)
+                                .then(
+                                    if (hasSeekBar) Modifier.focusProperties { down = seekBarFocusRequester }
+                                    else Modifier
+                                ),
+                            onClick = {
+                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                interactionTick++
+                            }
+                        )
+
+                        if (playback.contentType == ContentType.LIVE) {
+                            PlayerActionButton(
+                                icon = Icons.Default.SkipNext,
+                                contentDescription = null,
+                                sizeDp = 56,
+                                iconSizeDp = 30,
+                                onClick = { zapChannel(1); interactionTick++ }
+                            )
+                        } else {
+                            PlayerActionButton(
+                                icon = Icons.Default.FastForward,
+                                contentDescription = null,
+                                sizeDp = 56,
+                                iconSizeDp = 30,
+                                modifier = if (hasSeekBar) Modifier.focusProperties { down = seekBarFocusRequester } else Modifier,
+                                onClick = {
+                                    val target = (exoPlayer.currentPosition + 10_000L).coerceAtMost(durationMs.coerceAtLeast(0L))
+                                    exoPlayer.seekTo(target)
+                                    currentPosMs = target
+                                    gestureHudText = "+10s ⏩"
+                                    gestureHudTick++
+                                    interactionTick++
+                                }
+                            )
+                        }
+                    }
+
+                    // Bottom Bar (TV-Focusable & Scrubbable Seek Bar for VOD/Series)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 24.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (hasSeekBar) {
+                            TvSeekBar(
+                                currentPosMs = currentPosMs,
+                                durationMs = durationMs,
+                                isArabic = strings.isArabic,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(seekBarFocusRequester)
+                                    .focusProperties { up = playPauseFocusRequester },
+                                onSeekTo = { target ->
+                                    currentPosMs = target
+                                    exoPlayer.seekTo(target)
+                                    interactionTick++
+                                },
+                                onTogglePlayPause = {
+                                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                    interactionTick++
+                                },
+                                onHudMessage = { msg ->
+                                    gestureHudText = msg
+                                    gestureHudTick++
+                                }
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(formatTime(currentPosMs), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text(aspectMode.name, color = NovaColors.AccentGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text(formatTime(durationMs), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "${strings.aspectRatio}: ${aspectMode.name}",
+                                    color = NovaColors.AccentGold,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text("CH▲ / CH▼", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+                            }
                         }
                     }
                 }
@@ -977,6 +1011,132 @@ private fun PlayerActionButton(
             tint = if (isFocused) Color(0xFF1F1300) else iconTint,
             modifier = Modifier.size(iconSizeDp.dp)
         )
+    }
+}
+
+@Composable
+private fun TvSeekBar(
+    currentPosMs: Long,
+    durationMs: Long,
+    isArabic: Boolean,
+    onSeekTo: (Long) -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onHudMessage: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val fraction = if (durationMs > 0L) (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (isFocused) {
+            Text(
+                text = if (isArabic) "◀ ▶ اضغط أو استمر بالضغط للتجري السريع" else "◀ ▶ Press or hold Left/Right to scrub",
+                color = NovaColors.AccentGold,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (isFocused) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                .border(
+                    width = if (isFocused) 2.dp else 0.dp,
+                    color = if (isFocused) NovaColors.AccentGold else Color.Transparent,
+                    shape = RoundedCornerShape(12.dp)
+                )
+                .onFocusChanged { isFocused = it.isFocused }
+                .focusable()
+                .onPreviewKeyEvent { keyEvent ->
+                    if (keyEvent.type != KeyEventType.KeyDown || durationMs <= 0L) return@onPreviewKeyEvent false
+                    val repeat = keyEvent.nativeKeyEvent.repeatCount
+                    val stepMs = when {
+                        repeat >= 12 -> 60_000L
+                        repeat >= 5 -> 30_000L
+                        else -> 15_000L
+                    }
+                    when (keyEvent.nativeKeyEvent.keyCode) {
+                        AndroidKeyEvent.KEYCODE_DPAD_RIGHT, AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                            val target = (currentPosMs + stepMs).coerceIn(0L, durationMs)
+                            onSeekTo(target)
+                            onHudMessage("${formatTime(target)} / ${formatTime(durationMs)} ⏩")
+                            true
+                        }
+                        AndroidKeyEvent.KEYCODE_DPAD_LEFT, AndroidKeyEvent.KEYCODE_MEDIA_REWIND -> {
+                            val target = (currentPosMs - stepMs).coerceIn(0L, durationMs)
+                            onSeekTo(target)
+                            onHudMessage("⏪ ${formatTime(target)} / ${formatTime(durationMs)}")
+                            true
+                        }
+                        AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER -> {
+                            onTogglePlayPause()
+                            true
+                        }
+                        else -> false
+                    }
+                }
+                .pointerInput(durationMs) {
+                    detectTapGestures { offset ->
+                        if (durationMs > 0L && size.width > 0) {
+                            val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                            onSeekTo((frac * durationMs).toLong())
+                        }
+                    }
+                }
+                .pointerInput(durationMs) {
+                    detectHorizontalDragGestures { change, _ ->
+                        change.consume()
+                        if (durationMs > 0L && size.width > 0) {
+                            val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                            val target = (frac * durationMs).toLong()
+                            onSeekTo(target)
+                            onHudMessage("${formatTime(target)} / ${formatTime(durationMs)}")
+                        }
+                    }
+                }
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(22.dp)
+            ) {
+                val trackHeight = if (isFocused) 8.dp.toPx() else 5.dp.toPx()
+                val centerY = size.height / 2f
+                val corner = CornerRadius(trackHeight / 2f, trackHeight / 2f)
+
+                // Background track
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.28f),
+                    topLeft = Offset(0f, centerY - trackHeight / 2f),
+                    size = Size(size.width, trackHeight),
+                    cornerRadius = corner
+                )
+                // Progress track
+                val activeWidth = size.width * fraction
+                drawRoundRect(
+                    color = if (isFocused) NovaColors.AccentGold else NovaColors.Primary,
+                    topLeft = Offset(0f, centerY - trackHeight / 2f),
+                    size = Size(activeWidth, trackHeight),
+                    cornerRadius = corner
+                )
+                // Thumb circle
+                val thumbRadius = if (isFocused) 10.dp.toPx() else 7.dp.toPx()
+                drawCircle(
+                    color = Color.White,
+                    radius = thumbRadius,
+                    center = Offset(activeWidth.coerceIn(thumbRadius, (size.width - thumbRadius).coerceAtLeast(thumbRadius)), centerY)
+                )
+                drawCircle(
+                    color = if (isFocused) NovaColors.AccentGold else NovaColors.Primary,
+                    radius = thumbRadius * 0.55f,
+                    center = Offset(activeWidth.coerceIn(thumbRadius, (size.width - thumbRadius).coerceAtLeast(thumbRadius)), centerY)
+                )
+            }
+        }
     }
 }
 
