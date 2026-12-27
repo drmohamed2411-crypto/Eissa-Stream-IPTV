@@ -107,7 +107,8 @@ object XtreamClient {
             .followSslRedirects(true)
             .addInterceptor { chain ->
                 val req = chain.request().newBuilder()
-                    .header("User-Agent", "NovaStreamIPTV/1.0 (Android)")
+                    .header("User-Agent", "IPTVSmartersPlayer")
+                    .header("Accept", "*/*")
                     .build()
                 chain.proceed(req)
             }

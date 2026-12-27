@@ -141,7 +141,7 @@ fun ProMediaPlayerScreen(
 
     val exoPlayer = remember(context) {
         val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("NovaStreamIPTV/1.0 (Android)")
+            .setUserAgent("IPTVSmartersPlayer")
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(25_000)

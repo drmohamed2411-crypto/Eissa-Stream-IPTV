@@ -42,21 +42,50 @@ class IptvRepository(
         password: String
     ): Result<XtreamAccountEntity> = withContext(Dispatchers.IO) {
         runCatching {
-            val normalizedUrl = XtreamClient.normalizeServerUrl(rawServerUrl)
+            val cleanUser = username.trim()
+            val cleanPass = password.trim()
+            var normalizedUrl = XtreamClient.normalizeServerUrl(rawServerUrl)
             require(normalizedUrl.isNotBlank()) { "Server URL is required" }
-            val apiUrl = XtreamClient.playerApiUrl(normalizedUrl)
-            val response = api.authenticate(apiUrl, username.trim(), password.trim())
+
+            var response = try {
+                api.authenticate(XtreamClient.playerApiUrl(normalizedUrl), cleanUser, cleanPass)
+            } catch (firstErr: Exception) {
+                // Auto-try HTTPS if user entered HTTP (or vice versa) when no custom port is specified
+                val altUrl = when {
+                    normalizedUrl.startsWith("http://", ignoreCase = true) ->
+                        "https://" + normalizedUrl.removePrefix("http://")
+                    normalizedUrl.startsWith("https://", ignoreCase = true) ->
+                        "http://" + normalizedUrl.removePrefix("https://")
+                    else -> null
+                }
+                if (altUrl != null) {
+                    try {
+                        val altResp = api.authenticate(XtreamClient.playerApiUrl(altUrl), cleanUser, cleanPass)
+                        normalizedUrl = altUrl
+                        altResp
+                    } catch (_: Exception) {
+                        val msg = firstErr.message.orEmpty()
+                        if (msg.contains("404")) {
+                            throw IllegalStateException("HTTP 404 — تأكد من رابط السيرفر/البورت وصحة اسم المستخدم وكلمة المرور (اضغط 👁 للمراجعة)")
+                        }
+                        throw firstErr
+                    }
+                } else {
+                    throw firstErr
+                }
+            }
+
             val userInfo = response.userInfo
                 ?: throw IllegalStateException("Invalid response from Xtream server")
             if (userInfo.auth != 1) {
-                throw IllegalStateException(userInfo.message ?: "Authentication failed (check username/password)")
+                throw IllegalStateException(userInfo.message ?: "بيانات الدخول غير صحيحة (راجع اسم المستخدم وكلمة المرور)")
             }
 
             val entity = XtreamAccountEntity(
-                profileName = profileName.trim().ifBlank { username.trim() },
+                profileName = profileName.trim().ifBlank { cleanUser },
                 serverUrl = normalizedUrl,
-                username = username.trim(),
-                password = password.trim(),
+                username = cleanUser,
+                password = cleanPass,
                 status = userInfo.status ?: "Active",
                 expDate = formatEpoch(userInfo.expDate),
                 activeCons = userInfo.activeCons ?: "0",
