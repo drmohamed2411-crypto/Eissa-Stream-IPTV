@@ -5,7 +5,9 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
@@ -43,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,6 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
@@ -125,14 +129,41 @@ private fun NovaStreamRootApp(
 ) {
     val settings by viewModel.settings.collectAsState()
     val selectedSection by viewModel.selectedSection.collectAsState()
+    val selectedVod by viewModel.selectedVod.collectAsState()
+    val selectedSeries by viewModel.selectedSeries.collectAsState()
     val activePlayback by viewModel.activePlayback.collectAsState()
     val activeAdhan by viewModel.activeAdhanAlert.collectAsState()
 
     val strings = remember(settings.language) { stringsFor(settings.language) }
     val layoutDirection = if (settings.language == AppLanguage.ARABIC) LayoutDirection.Rtl else LayoutDirection.Ltr
+    val context = LocalContext.current
 
     var showAddAccountDialog by remember { mutableStateOf(false) }
     var pendingPinCallback by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var lastBackPressTime by remember { mutableLongStateOf(0L) }
+
+    // Global Back button handler for Android phone & Android TV Remote
+    BackHandler(enabled = true) {
+        when {
+            activeAdhan != null -> viewModel.dismissAdhanAlert()
+            showAddAccountDialog -> showAddAccountDialog = false
+            pendingPinCallback != null -> pendingPinCallback = null
+            activePlayback != null -> viewModel.closePlayer()
+            selectedVod != null -> viewModel.closeVodDetails()
+            selectedSeries != null -> viewModel.closeSeriesDetails()
+            selectedSection != MainSection.HOME -> viewModel.selectSection(MainSection.HOME)
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressTime < 2000L) {
+                    (context as? ComponentActivity)?.finish()
+                } else {
+                    lastBackPressTime = now
+                    val msg = if (strings.isArabic) "اضغط رجوع مرة أخرى للخروج" else "Press Back again to exit"
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     val config = LocalConfiguration.current
     val useSideRail = config.screenWidthDp >= 720 ||
@@ -333,6 +364,9 @@ private fun NovaStreamRootApp(
 
             // Top-Priority Fullscreen Adhan Overlay (pauses/closes IPTV & YouTube automatically!)
             if (activeAdhan != null) {
+                BackHandler(enabled = true) {
+                    viewModel.dismissAdhanAlert()
+                }
                 AdhanOverlayScreen(
                     alert = activeAdhan!!,
                     playAudio = settings.adhanPlayAudio,
@@ -355,7 +389,10 @@ private fun SectionContent(
         MainSection.LIVE -> LiveTvScreen(viewModel, onRequestParentalPin)
         MainSection.MOVIES -> MoviesScreen(viewModel, onRequestParentalPin)
         MainSection.SERIES -> SeriesScreen(viewModel, onRequestParentalPin)
-        MainSection.YOUTUBE -> YouTubeScreen(viewModel)
+        MainSection.YOUTUBE -> YouTubeScreen(
+            viewModel = viewModel,
+            onNavigateBack = { viewModel.selectSection(MainSection.HOME) }
+        )
         MainSection.FAVORITES -> FavoritesScreen(viewModel)
         MainSection.ACCOUNTS -> AccountsScreen(viewModel, onOpenAddAccount)
         MainSection.SETTINGS -> SettingsScreen(viewModel)
