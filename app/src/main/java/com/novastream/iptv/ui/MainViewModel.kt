@@ -22,17 +22,20 @@ import com.novastream.iptv.data.remote.XtreamSeries
 import com.novastream.iptv.data.remote.XtreamSeriesInfoResponse
 import com.novastream.iptv.data.remote.XtreamVodInfoResponse
 import com.novastream.iptv.data.remote.XtreamVodStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 
 enum class MainSection {
@@ -92,17 +95,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _liveStreams = MutableStateFlow<List<XtreamLiveStream>>(emptyList())
     val liveStreams: StateFlow<List<XtreamLiveStream>> = _liveStreams.asStateFlow()
 
+    private val _liveByCategory = MutableStateFlow<Map<String, List<XtreamLiveStream>>>(emptyMap())
+    val liveByCategory: StateFlow<Map<String, List<XtreamLiveStream>>> = _liveByCategory.asStateFlow()
+
     private val _vodCategories = MutableStateFlow<List<XtreamCategory>>(emptyList())
     val vodCategories: StateFlow<List<XtreamCategory>> = _vodCategories.asStateFlow()
 
     private val _vodStreams = MutableStateFlow<List<XtreamVodStream>>(emptyList())
     val vodStreams: StateFlow<List<XtreamVodStream>> = _vodStreams.asStateFlow()
 
+    private val _vodByCategory = MutableStateFlow<Map<String, List<XtreamVodStream>>>(emptyMap())
+    val vodByCategory: StateFlow<Map<String, List<XtreamVodStream>>> = _vodByCategory.asStateFlow()
+
     private val _seriesCategories = MutableStateFlow<List<XtreamCategory>>(emptyList())
     val seriesCategories: StateFlow<List<XtreamCategory>> = _seriesCategories.asStateFlow()
 
     private val _seriesList = MutableStateFlow<List<XtreamSeries>>(emptyList())
     val seriesList: StateFlow<List<XtreamSeries>> = _seriesList.asStateFlow()
+
+    private val _seriesByCategory = MutableStateFlow<Map<String, List<XtreamSeries>>>(emptyMap())
+    val seriesByCategory: StateFlow<Map<String, List<XtreamSeries>>> = _seriesByCategory.asStateFlow()
 
     private val _isLoadingContent = MutableStateFlow(false)
     val isLoadingContent: StateFlow<Boolean> = _isLoadingContent.asStateFlow()
@@ -113,6 +125,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // EPG cache keyed by streamId
     private val _epgCache = MutableStateFlow<Map<Int, List<XtreamEpgListing>>>(emptyMap())
     val epgCache: StateFlow<Map<Int, List<XtreamEpgListing>>> = _epgCache.asStateFlow()
+
+    private var epgFetchJob: Job? = null
 
     // Details selection
     private val _selectedVod = MutableStateFlow<XtreamVodStream?>(null)
@@ -194,10 +208,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun clearContent() {
         _liveCategories.value = emptyList()
         _liveStreams.value = emptyList()
+        _liveByCategory.value = emptyMap()
         _vodCategories.value = emptyList()
         _vodStreams.value = emptyList()
+        _vodByCategory.value = emptyMap()
         _seriesCategories.value = emptyList()
         _seriesList.value = emptyList()
+        _seriesByCategory.value = emptyMap()
         _epgCache.value = emptyMap()
     }
 
@@ -211,19 +228,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isLoadingContent.value = true
             _contentError.value = null
             try {
-                val liveCatsRes = repo.fetchLiveCategories(account)
-                val liveStreamsRes = repo.fetchLiveStreams(account)
-                val vodCatsRes = repo.fetchVodCategories(account)
-                val vodStreamsRes = repo.fetchVodStreams(account)
-                val seriesCatsRes = repo.fetchSeriesCategories(account)
-                val seriesRes = repo.fetchSeries(account)
+                // Fetch all 6 Xtream endpoints concurrently on IO dispatcher
+                val liveCatsDeferred = async(Dispatchers.IO) { repo.fetchLiveCategories(account) }
+                val liveStreamsDeferred = async(Dispatchers.IO) { repo.fetchLiveStreams(account) }
+                val vodCatsDeferred = async(Dispatchers.IO) { repo.fetchVodCategories(account) }
+                val vodStreamsDeferred = async(Dispatchers.IO) { repo.fetchVodStreams(account) }
+                val seriesCatsDeferred = async(Dispatchers.IO) { repo.fetchSeriesCategories(account) }
+                val seriesDeferred = async(Dispatchers.IO) { repo.fetchSeries(account) }
+
+                val liveCatsRes = liveCatsDeferred.await()
+                val liveStreamsRes = liveStreamsDeferred.await()
+                val vodCatsRes = vodCatsDeferred.await()
+                val vodStreamsRes = vodStreamsDeferred.await()
+                val seriesCatsRes = seriesCatsDeferred.await()
+                val seriesRes = seriesDeferred.await()
+
+                val liveList = liveStreamsRes.getOrDefault(emptyList())
+                val vodList = vodStreamsRes.getOrDefault(emptyList())
+                val serList = seriesRes.getOrDefault(emptyList())
+
+                // Pre-group by category on background Default dispatcher so category switching is 0ms O(1)
+                val (liveGrouped, vodGrouped, seriesGrouped) = withContext(Dispatchers.Default) {
+                    Triple(
+                        liveList.groupBy { it.categoryId.orEmpty() },
+                        vodList.groupBy { it.categoryId.orEmpty() },
+                        serList.groupBy { it.categoryId.orEmpty() }
+                    )
+                }
 
                 _liveCategories.value = liveCatsRes.getOrDefault(emptyList())
-                _liveStreams.value = liveStreamsRes.getOrDefault(emptyList())
+                _liveStreams.value = liveList
+                _liveByCategory.value = liveGrouped
                 _vodCategories.value = vodCatsRes.getOrDefault(emptyList())
-                _vodStreams.value = vodStreamsRes.getOrDefault(emptyList())
+                _vodStreams.value = vodList
+                _vodByCategory.value = vodGrouped
                 _seriesCategories.value = seriesCatsRes.getOrDefault(emptyList())
-                _seriesList.value = seriesRes.getOrDefault(emptyList())
+                _seriesList.value = serList
+                _seriesByCategory.value = seriesGrouped
 
                 if (liveStreamsRes.isFailure && vodStreamsRes.isFailure && seriesRes.isFailure) {
                     _contentError.value = liveStreamsRes.exceptionOrNull()?.message
@@ -238,10 +279,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun fetchEpgForChannel(streamId: Int) {
+    /**
+     * Debounced EPG fetch so fast D-Pad scrolling through Live channels does not spam HTTP requests.
+     */
+    fun fetchEpgForChannel(streamId: Int, immediate: Boolean = false) {
         val acc = activeAccount.value ?: return
         if (_epgCache.value.containsKey(streamId)) return
-        viewModelScope.launch {
+        epgFetchJob?.cancel()
+        epgFetchJob = viewModelScope.launch {
+            if (!immediate) delay(350L)
             repo.fetchShortEpg(acc, streamId).onSuccess { list ->
                 _epgCache.value = _epgCache.value + (streamId to list)
             }

@@ -33,13 +33,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,19 +46,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.novastream.iptv.data.local.ContentType
 import com.novastream.iptv.data.remote.XtreamSeries
 import com.novastream.iptv.data.remote.XtreamSeriesInfoResponse
 import com.novastream.iptv.ui.MainViewModel
 import com.novastream.iptv.ui.components.FocusableCard
 import com.novastream.iptv.ui.components.FocusableChip
+import com.novastream.iptv.ui.components.TvFriendlySearchBar
 import com.novastream.iptv.ui.i18n.LocalStrings
 import com.novastream.iptv.ui.theme.NovaColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SeriesScreen(
@@ -102,23 +107,34 @@ fun SeriesScreen(
     }
 
     val strings = LocalStrings.current
+    val context = LocalContext.current
     val categories by viewModel.seriesCategories.collectAsState()
     val seriesList by viewModel.seriesList.collectAsState()
+    val byCategory by viewModel.seriesByCategory.collectAsState()
     val settings by viewModel.settings.collectAsState()
     val parentalUnlocked by viewModel.parentalUnlocked.collectAsState()
 
     var selectedCategoryId by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
 
-    val filtered = remember(seriesList, selectedCategoryId, searchQuery, settings, parentalUnlocked) {
-        val catNamesById = categories.associate { it.categoryId to it.categoryName }
-        seriesList.filter { item ->
-            val catId = item.categoryId.orEmpty()
-            val catName = catNamesById[catId].orEmpty()
-            val locked = viewModel.isCategoryLocked(catId, catName)
-            val matchCat = selectedCategoryId == null || catId == selectedCategoryId
-            val matchQuery = searchQuery.isBlank() || item.name.contains(searchQuery, ignoreCase = true)
-            !locked && matchCat && matchQuery
+    val filtered by produceState(
+        initialValue = emptyList<XtreamSeries>(),
+        key1 = seriesList,
+        key2 = selectedCategoryId,
+        key3 = Triple(searchQuery, settings.parentalEnabled, parentalUnlocked)
+    ) {
+        if (searchQuery.isNotBlank()) delay(180L)
+        value = withContext(Dispatchers.Default) {
+            val baseList = if (selectedCategoryId == null) seriesList else byCategory[selectedCategoryId].orEmpty()
+            val catNamesById = categories.associate { it.categoryId to it.categoryName }
+            val q = searchQuery.trim()
+            baseList.filter { item ->
+                val catId = item.categoryId.orEmpty()
+                val catName = catNamesById[catId].orEmpty()
+                val locked = viewModel.isCategoryLocked(catId, catName)
+                val matchQuery = q.isEmpty() || item.name.contains(q, ignoreCase = true)
+                !locked && matchQuery
+            }
         }
     }
 
@@ -129,24 +145,6 @@ fun SeriesScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text(strings.searchPlaceholder, color = NovaColors.TextSecondary) },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = NovaColors.Primary) },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = NovaColors.Primary,
-                unfocusedBorderColor = NovaColors.BorderSubtle,
-                focusedContainerColor = NovaColors.SurfaceElevated,
-                unfocusedContainerColor = NovaColors.Surface,
-                focusedTextColor = NovaColors.TextPrimary,
-                unfocusedTextColor = NovaColors.TextPrimary
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
-
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
                 FocusableChip(
@@ -171,6 +169,12 @@ fun SeriesScreen(
             }
         }
 
+        TvFriendlySearchBar(
+            query = searchQuery,
+            placeholder = strings.searchPlaceholder,
+            onQueryChange = { searchQuery = it }
+        )
+
         if (filtered.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(strings.emptyList, color = NovaColors.TextSecondary)
@@ -194,7 +198,12 @@ fun SeriesScreen(
                             ) {
                                 if (!item.cover.isNullOrBlank()) {
                                     AsyncImage(
-                                        model = item.cover,
+                                        model = remember(item.cover) {
+                                            ImageRequest.Builder(context)
+                                                .data(item.cover)
+                                                .size(240, 360)
+                                                .build()
+                                        },
                                         contentDescription = item.name,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
