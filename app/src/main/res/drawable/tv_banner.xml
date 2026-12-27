@@ -1,0 +1,30 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <!-- Background -->
+    <path
+        android:fillColor="#0B0E14"
+        android:pathData="M0,0h320v180h-320z" />
+    <!-- Subtle diagonal accent stripe -->
+    <path
+        android:fillColor="#151D2E"
+        android:pathData="M180,0 L320,0 L320,180 L110,180 Z" />
+    <!-- Glowing play badge -->
+    <path
+        android:fillColor="#1E293B"
+        android:pathData="M80,50 A40,40 0 1,1 79.99,50 Z"
+        android:strokeWidth="4"
+        android:strokeColor="#38BDF8" />
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M70,70 L102,90 L70,110 Z" />
+    <!-- Gold premium bar -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M145,74 L270,74 L270,84 L145,84 Z" />
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M145,96 L235,96 L235,104 L145,104 Z" />
+</vector>
