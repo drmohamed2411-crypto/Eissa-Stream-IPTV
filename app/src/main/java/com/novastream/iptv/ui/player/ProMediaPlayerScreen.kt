@@ -15,6 +15,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -50,7 +52,6 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -71,8 +72,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -138,6 +141,7 @@ fun ProMediaPlayerScreen(
     var interactionTick by remember { mutableIntStateOf(0) }
 
     val rootFocusRequester = remember { FocusRequester() }
+    val playPauseFocusRequester = remember { FocusRequester() }
 
     val exoPlayer = remember(context) {
         val httpFactory = DefaultHttpDataSource.Factory()
@@ -212,11 +216,22 @@ fun ProMediaPlayerScreen(
         }
     }
 
-    // Auto-hide controls after 5 seconds of inactivity
-    LaunchedEffect(showControls, interactionTick, showChannelDrawer) {
-        if (showControls && !showChannelDrawer) {
-            delay(5000L)
+    // Auto-hide controls after 7 seconds of inactivity (never hide while dialogs or drawer are open)
+    LaunchedEffect(showControls, interactionTick, showChannelDrawer, showAudioDialog, showSubtitleDialog) {
+        if (showControls && !showChannelDrawer && !showAudioDialog && !showSubtitleDialog) {
+            delay(7000L)
             showControls = false
+        }
+    }
+
+    // CRITICAL FOR ANDROID TV BOX: Ensure the player ALWAYS holds D-Pad focus!
+    LaunchedEffect(showControls, showChannelDrawer, showAudioDialog, showSubtitleDialog) {
+        if (showControls && !showChannelDrawer && !showAudioDialog && !showSubtitleDialog) {
+            delay(120L)
+            runCatching { playPauseFocusRequester.requestFocus() }
+        } else if (!showControls && !showChannelDrawer && !showAudioDialog && !showSubtitleDialog) {
+            delay(60L)
+            runCatching { rootFocusRequester.requestFocus() }
         }
     }
 
@@ -230,6 +245,8 @@ fun ProMediaPlayerScreen(
     BackHandler {
         if (showChannelDrawer) {
             showChannelDrawer = false
+        } else if (showControls) {
+            showControls = false
         } else {
             viewModel.savePlaybackProgress(playback, currentPosMs, durationMs)
             onClose()
@@ -271,25 +288,41 @@ fun ProMediaPlayerScreen(
                         zapChannel(-1); true
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_UP -> {
-                        if (!showControls && !showChannelDrawer && playback.contentType == ContentType.LIVE) {
-                            zapChannel(1); true
+                        if (!showControls && !showChannelDrawer) {
+                            if (playback.contentType == ContentType.LIVE) zapChannel(1)
+                            else showControls = true
+                            true
                         } else false
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
-                        if (!showControls && !showChannelDrawer && playback.contentType == ContentType.LIVE) {
-                            zapChannel(-1); true
+                        if (!showControls && !showChannelDrawer) {
+                            if (playback.contentType == ContentType.LIVE) zapChannel(-1)
+                            else showControls = true
+                            true
                         } else false
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_RIGHT, AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                        if (!showControls && playback.contentType != ContentType.LIVE) {
-                            exoPlayer.seekTo((exoPlayer.currentPosition + 10_000L).coerceAtMost(durationMs.coerceAtLeast(0L)))
+                        if (!showControls && !showChannelDrawer) {
+                            if (playback.contentType != ContentType.LIVE) {
+                                val target = (exoPlayer.currentPosition + 10_000L).coerceAtMost(durationMs.coerceAtLeast(0L))
+                                exoPlayer.seekTo(target)
+                                currentPosMs = target
+                                gestureHudText = "+10s ⏩"
+                                gestureHudTick++
+                            }
                             showControls = true
                             true
                         } else false
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_LEFT, AndroidKeyEvent.KEYCODE_MEDIA_REWIND -> {
-                        if (!showControls && playback.contentType != ContentType.LIVE) {
-                            exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
+                        if (!showControls && !showChannelDrawer) {
+                            if (playback.contentType != ContentType.LIVE) {
+                                val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                                exoPlayer.seekTo(target)
+                                currentPosMs = target
+                                gestureHudText = "⏪ -10s"
+                                gestureHudTick++
+                            }
                             showControls = true
                             true
                         } else false
@@ -299,8 +332,8 @@ fun ProMediaPlayerScreen(
                         showControls = true
                         true
                     }
-                    AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER -> {
-                        if (!showControls) {
+                    AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER, AndroidKeyEvent.KEYCODE_MENU -> {
+                        if (!showControls && !showChannelDrawer) {
                             showControls = true
                             true
                         } else false
@@ -423,13 +456,15 @@ fun ProMediaPlayerScreen(
                 )
             }
     ) {
-        // Video Surface
+        // Video Surface (non-focusable so TV D-Pad stays on our Compose controls!)
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     player = exoPlayer
                     useController = false
                     keepScreenOn = true
+                    isFocusable = false
+                    isFocusableInTouchMode = false
                     layoutParams = FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
@@ -518,15 +553,17 @@ fun ProMediaPlayerScreen(
                         .fillMaxWidth()
                         .align(Alignment.TopCenter)
                         .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    IconButton(onClick = {
-                        viewModel.savePlaybackProgress(playback, currentPosMs, durationMs)
-                        onClose()
-                    }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = Color.White)
-                    }
-                    Spacer(Modifier.width(8.dp))
+                    PlayerActionButton(
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = null,
+                        onClick = {
+                            viewModel.savePlaybackProgress(playback, currentPosMs, durationMs)
+                            onClose()
+                        }
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (playback.contentType == ContentType.LIVE) {
@@ -558,114 +595,120 @@ fun ProMediaPlayerScreen(
                         }
                     }
 
-                    // Quick Action Buttons
+                    // Quick Action Buttons (TV D-Pad focusable with bright ring!)
                     if (playback.contentType == ContentType.LIVE && playback.liveChannelList.isNotEmpty()) {
-                        IconButton(onClick = { showChannelDrawer = true }) {
-                            Icon(Icons.AutoMirrored.Filled.List, contentDescription = strings.channelsList, tint = Color.White)
-                        }
+                        PlayerActionButton(
+                            icon = Icons.AutoMirrored.Filled.List,
+                            contentDescription = strings.channelsList,
+                            onClick = { showChannelDrawer = true }
+                        )
                     }
-                    IconButton(onClick = {
-                        aspectMode = when (aspectMode) {
-                            AspectRatioMode.FIT -> AspectRatioMode.FILL
-                            AspectRatioMode.FILL -> AspectRatioMode.ZOOM
-                            AspectRatioMode.ZOOM -> AspectRatioMode.FIT
-                        }
-                        interactionTick++
-                    }) {
-                        Icon(Icons.Default.AspectRatio, contentDescription = strings.aspectRatio, tint = Color.White)
-                    }
-                    IconButton(onClick = { showAudioDialog = true }) {
-                        Icon(Icons.Default.Audiotrack, contentDescription = strings.audioTrack, tint = Color.White)
-                    }
-                    IconButton(onClick = { showSubtitleDialog = true }) {
-                        Icon(Icons.Default.ClosedCaption, contentDescription = strings.subtitles, tint = Color.White)
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
-                        IconButton(onClick = {
-                            runCatching {
-                                val params = PictureInPictureParams.Builder()
-                                    .setAspectRatio(Rational(16, 9))
-                                    .build()
-                                activity.enterPictureInPictureMode(params)
+                    PlayerActionButton(
+                        icon = Icons.Default.AspectRatio,
+                        contentDescription = strings.aspectRatio,
+                        onClick = {
+                            aspectMode = when (aspectMode) {
+                                AspectRatioMode.FIT -> AspectRatioMode.FILL
+                                AspectRatioMode.FILL -> AspectRatioMode.ZOOM
+                                AspectRatioMode.ZOOM -> AspectRatioMode.FIT
                             }
-                        }) {
-                            Icon(Icons.Default.PictureInPictureAlt, contentDescription = strings.pipMode, tint = Color.White)
+                            interactionTick++
                         }
+                    )
+                    PlayerActionButton(
+                        icon = Icons.Default.Audiotrack,
+                        contentDescription = strings.audioTrack,
+                        onClick = { showAudioDialog = true }
+                    )
+                    PlayerActionButton(
+                        icon = Icons.Default.ClosedCaption,
+                        contentDescription = strings.subtitles,
+                        onClick = { showSubtitleDialog = true }
+                    )
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
+                        PlayerActionButton(
+                            icon = Icons.Default.PictureInPictureAlt,
+                            contentDescription = strings.pipMode,
+                            onClick = {
+                                runCatching {
+                                    val params = PictureInPictureParams.Builder()
+                                        .setAspectRatio(Rational(16, 9))
+                                        .build()
+                                    activity.enterPictureInPictureMode(params)
+                                }
+                            }
+                        )
                     }
                 }
 
-                // Center Playback Controls
+                // Center Playback Controls (Rewind -10s / Play-Pause / Forward +10s)
                 Row(
                     modifier = Modifier.align(Alignment.Center),
                     horizontalArrangement = Arrangement.spacedBy(28.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (playback.contentType == ContentType.LIVE) {
-                        IconButton(
-                            onClick = { zapChannel(-1); interactionTick++ },
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.55f))
-                        ) {
-                            Icon(Icons.Default.SkipPrevious, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
-                        }
-                    } else {
-                        IconButton(
-                            onClick = {
-                                exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
-                                interactionTick++
-                            },
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.55f))
-                        ) {
-                            Icon(Icons.Default.FastRewind, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
-                        }
-                    }
-
-                    IconButton(
-                        onClick = {
-                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                            interactionTick++
-                        },
-                        modifier = Modifier
-                            .size(68.dp)
-                            .clip(CircleShape)
-                            .background(NovaColors.Primary)
-                    ) {
-                        Icon(
-                            if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        PlayerActionButton(
+                            icon = Icons.Default.SkipPrevious,
                             contentDescription = null,
-                            tint = Color(0xFF041421),
-                            modifier = Modifier.size(38.dp)
+                            sizeDp = 56,
+                            iconSizeDp = 30,
+                            onClick = { zapChannel(-1); interactionTick++ }
+                        )
+                    } else {
+                        PlayerActionButton(
+                            icon = Icons.Default.FastRewind,
+                            contentDescription = null,
+                            sizeDp = 56,
+                            iconSizeDp = 30,
+                            onClick = {
+                                val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                                exoPlayer.seekTo(target)
+                                currentPosMs = target
+                                gestureHudText = "⏪ -10s"
+                                gestureHudTick++
+                                interactionTick++
+                            }
                         )
                     }
 
+                    PlayerActionButton(
+                        icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        sizeDp = 70,
+                        iconSizeDp = 38,
+                        containerColor = NovaColors.Primary,
+                        iconTint = Color(0xFF041421),
+                        modifier = Modifier.focusRequester(playPauseFocusRequester),
+                        onClick = {
+                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            interactionTick++
+                        }
+                    )
+
                     if (playback.contentType == ContentType.LIVE) {
-                        IconButton(
-                            onClick = { zapChannel(1); interactionTick++ },
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.55f))
-                        ) {
-                            Icon(Icons.Default.SkipNext, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
-                        }
+                        PlayerActionButton(
+                            icon = Icons.Default.SkipNext,
+                            contentDescription = null,
+                            sizeDp = 56,
+                            iconSizeDp = 30,
+                            onClick = { zapChannel(1); interactionTick++ }
+                        )
                     } else {
-                        IconButton(
+                        PlayerActionButton(
+                            icon = Icons.Default.FastForward,
+                            contentDescription = null,
+                            sizeDp = 56,
+                            iconSizeDp = 30,
                             onClick = {
-                                exoPlayer.seekTo((exoPlayer.currentPosition + 10_000L).coerceAtMost(durationMs.coerceAtLeast(0L)))
+                                val target = (exoPlayer.currentPosition + 10_000L).coerceAtMost(durationMs.coerceAtLeast(0L))
+                                exoPlayer.seekTo(target)
+                                currentPosMs = target
+                                gestureHudText = "+10s ⏩"
+                                gestureHudTick++
                                 interactionTick++
-                            },
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.55f))
-                        ) {
-                            Icon(Icons.Default.FastForward, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
-                        }
+                            }
+                        )
                     }
                 }
 
@@ -899,6 +942,42 @@ private fun TrackPickerDialog(
             }
         }
     )
+}
+
+@Composable
+private fun PlayerActionButton(
+    icon: ImageVector,
+    contentDescription: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    sizeDp: Int = 46,
+    iconSizeDp: Int = 24,
+    containerColor: Color = Color.Black.copy(alpha = 0.55f),
+    iconTint: Color = Color.White
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(sizeDp.dp)
+            .clip(CircleShape)
+            .background(if (isFocused) NovaColors.AccentGold else containerColor)
+            .border(
+                width = if (isFocused) 3.dp else 1.dp,
+                color = if (isFocused) Color.White else Color.White.copy(alpha = 0.25f),
+                shape = CircleShape
+            )
+            .onFocusChanged { isFocused = it.isFocused }
+            .focusable()
+            .clickable(onClick = onClick)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (isFocused) Color(0xFF1F1300) else iconTint,
+            modifier = Modifier.size(iconSizeDp.dp)
+        )
+    }
 }
 
 private fun formatTime(ms: Long): String {
